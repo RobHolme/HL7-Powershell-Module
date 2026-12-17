@@ -10,3 +10,20 @@ v1.7.12 (12/03/2023) - Update build to target .Net 6.0 instead of .Net Standard 
 v1.7.13 (22/03/2023) - Added option to gracefully exit Receive-HL7Message	
 v1.7.14 (26/02/2025) - Added -MessageString parameter to Send-HL7Message. This accepts the message as a string, instead of a file.	
 v1.7.15 (06/07/2026) - Updated .Net core version to .Net 10
+v1.7.16 (17/12/2026)    ### Security fixes
+                        - **Path traversal:** `Receive-HL7Message` and `Split-HL7BatchFile` now sanitise message values used in filenames, so a crafted message can't write outside the target folder.
+                        - **Data mixing between files:** `Set-HL7Item -AppendToExistingValue` no longer carries values from one file or repeat into the next. **Check any files previously edited with this switch across multiple files or repeats.**
+                        - **Injection:** `Set-HL7Item` rejects values containing line breaks, MLLP framing characters or the field delimiter (the delimiter is still allowed when replacing a whole segment).
+                        - **Listener shutdown:** `Receive-HL7Message` now closes the port and open connections on ESC, Ctrl+C or error.
+                        ### Bug fixes
+                        - Segment repeats containing 0 (e.g. `OBX[10]`) now select the correct segment.
+                        - `Show-HL7MessageTimeline` now applies positive time zone offsets (e.g. `+0800`), and warns on invalid timestamps instead of stopping.
+                        - `Send-HL7Message` now reads files using `-Encoding`, and reports TLS and connection failures clearly instead of "Unable to open file".
+                        - `Remove-HL7Identifiers` continues with the remaining files after a missing or unreadable file.
+                        ### Changes in behaviour
+                        - Masked values are now always 8 characters, so they no longer reveal the original length. Empty values stay empty.
+                        - Masking the `MSH` segment leaves MSH-1 and MSH-2 unchanged.
+                        - Characters in filenames from message values, other than letters, digits, `^`, `_` and `-`, are replaced with `_`, and each value is limited to 50 characters.
+                        - `Split-HL7BatchFile` has a new `-Encoding` parameter (`UTF-8` default, or `ISO-8859-1`).
+                        ### Testing
+                        - Added Pester tests for the module.
