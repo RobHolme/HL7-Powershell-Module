@@ -30,13 +30,21 @@ Describe 'Set-HL7Item' {
         (Get-Field $file 'PID')[5] | Should -BeExactly 'DUCK^DONALD-X^D'
     }
 
-    # Known unfixed defect (review item 3). Remove -Skip once fixed.
-    It 'does not copy values between files when appending' -Skip {
+    It 'does not copy values between files when appending' {
         $folder = New-TestFolder
         $first = New-TestFile -Folder $folder -Name 'a.hl7'
         $second = New-TestFile -Folder $folder -Name 'b.hl7' -Text (Get-TestMessageText).Replace('DONALD', 'DAISY')
-        Set-HL7Item -LiteralPath $first, $second -ItemPosition 'PID-5.2' -Value '-X' -AppendToExistingValue | Out-Null
+        $result = Set-HL7Item -LiteralPath $first, $second -ItemPosition 'PID-5.2' -Value '-X' -AppendToExistingValue
+        $result.NewValue | Should -Be @('DONALD-X', 'DAISY-X')
+        (Get-Field $first 'PID')[5] | Should -BeExactly 'DUCK^DONALD-X^D'
         (Get-Field $second 'PID')[5] | Should -BeExactly 'DUCK^DAISY-X^D'
+    }
+
+    It 'does not copy values between repeats when appending' {
+        $file = New-TestFile
+        Set-HL7Item -LiteralPath $file -ItemPosition 'PID-3.1' -Value '-X' -AppendToExistingValue -UpdateAllRepeats | Out-Null
+        (Select-HL7Item -LiteralPath $file -ItemPosition 'PID-3.1').'PID-3.1' |
+            Should -Be @('10006579-X', '1234567890123456-X')
     }
 
     It 'does not change the file with -WhatIf' {
