@@ -282,25 +282,22 @@ namespace HL7Tools
                                 // update all repeats/occurances of the specified item
                                 if (this.allrepeats) {
                                     foreach (HL7Item item in hl7Items) {
-                                        // appeand the new value to the existing value of the item if -AppendToExistingValue switch is set
-                                        if (appendValue) {
-                                            this.newValue = item.ToString() + this.newValue;
-                                        }
+                                        // append to the existing value of this item if -AppendToExistingValue switch is set.
+                                        // Use a local variable, so that values are never carried over to other items or files.
+                                        string updatedValue = appendValue ? item.ToString() + this.newValue : this.newValue;
                                         // update the item value
-                                        SetHL7ItemResult result = new SetHL7ItemResult(this.newValue, item.ToString(), filePath, this.itemPosition);
-                                        item.SetValueFromString(this.newValue);
+                                        SetHL7ItemResult result = new SetHL7ItemResult(updatedValue, item.ToString(), filePath, this.itemPosition);
+                                        item.SetValueFromString(updatedValue);
                                         WriteObject(result);
                                     }
                                 }
                                 // update only the first occurrance. This is the default action.
                                 else {
-                                    // append the new value to the existing value of the item if -AppendToExistingValue switch is set
-                                    if (appendValue) {
-                                        this.newValue = hl7Items.ElementAt(0).ToString() + this.newValue;
-                                    }
+                                    // append to the existing value of the item if -AppendToExistingValue switch is set
+                                    string updatedValue = appendValue ? hl7Items.ElementAt(0).ToString() + this.newValue : this.newValue;
                                     // update the item value
-                                    SetHL7ItemResult result = new SetHL7ItemResult(this.newValue, hl7Items.ElementAt(0).ToString(), filePath, this.itemPosition);
-                                    hl7Items.ElementAt(0).SetValueFromString(this.newValue);
+                                    SetHL7ItemResult result = new SetHL7ItemResult(updatedValue, hl7Items.ElementAt(0).ToString(), filePath, this.itemPosition);
+                                    hl7Items.ElementAt(0).SetValueFromString(updatedValue);
                                     WriteObject(result);
                                 }
                                 // Write changes to the file. Replace the segment delimeter <CR> with the system newline string as this is being written to a file.
