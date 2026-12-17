@@ -14,6 +14,7 @@ namespace HL7Tools
 	using System.Collections.Generic;
 	using System.IO;
 	using System.Linq;
+	using System.Text;
 	using System.Text.RegularExpressions;
 	using System.Management.Automation;
 
@@ -27,6 +28,8 @@ namespace HL7Tools
 		private bool overwriteFile;
 		private bool yesToAll;
 		private bool noToAll;
+		private string encoding = "UTF-8";
+		private Encoding encoder;
 
 		// Parameter set for the -Path and -LiteralPath parameters. A parameter set ensures these options are mutually exclusive.
 		// A LiteralPath is used in situations where the filename actually contains wild card characters (eg File[1-10].txt) and you want
@@ -74,6 +77,28 @@ namespace HL7Tools
 		{
 			get { return this.overwriteFile; }
 			set { this.overwriteFile = value; }
+		}
+
+		// Parameter to specify the message character encoding format
+		[Parameter(
+			Mandatory = false,
+			HelpMessage = "Text encoding ('UTF-8' | 'ISO-8859-1')"
+		)]
+		[ValidateSet("UTF-8", "ISO-8859-1")]
+		public string Encoding
+		{
+			get { return this.encoding; }
+			set { this.encoding = value; }
+		}
+
+		/// <summary>
+		/// Set the text encoding used to read and write files
+		/// </summary>
+		protected override void BeginProcessing()
+		{
+			// UTF-8 files are written without a byte order mark
+			this.encoder = (this.encoding == "UTF-8") ? new UTF8Encoding(false) : System.Text.Encoding.GetEncoding(this.encoding);
+			WriteVerbose("Encoding: " + this.encoder.EncodingName);
 		}
 
 		/// <summary>
@@ -150,7 +175,7 @@ namespace HL7Tools
 					string tempHL7Message = string.Empty;
 
 					// get the file contents, split on carriage return to return each line. If the file contains <CR><LF> end of line characters, the convert to <CR> only (as per HL7 spec).
-					string[] fileContents = File.ReadAllText(filePath).Replace("\r\n", "\r").Split('\r');
+					string[] fileContents = File.ReadAllText(filePath, this.encoder).Replace("\r\n", "\r").Split('\r');
 					foreach (string currentLine in fileContents)
 					{
 						// ignore the file and batch headers/footers
@@ -217,7 +242,7 @@ namespace HL7Tools
 						if (this.ShouldContinue("File " + Filename + " exists.  Are you sure you want to overwrite the file?", "Overwrite file", ref this.yesToAll, ref this.noToAll))
 						{
 							// replace <CR> segment delimeter with system newline char(s) since writing to file.
-							System.IO.File.WriteAllText(Filename, Hl7Message.Replace(cr, newline));
+							System.IO.File.WriteAllText(Filename, Hl7Message.Replace(cr, newline), this.encoder);
 							result = new SplitHL7BatchFileResult(Filename);
 							WriteObject(result);
 						}
@@ -225,7 +250,7 @@ namespace HL7Tools
 					else
 					{
 						// replace <CR> segment delimeter with system newline char(s) since writing to file.
-						System.IO.File.WriteAllText(Filename, Hl7Message.Replace(cr, newline));
+						System.IO.File.WriteAllText(Filename, Hl7Message.Replace(cr, newline), this.encoder);
 						result = new SplitHL7BatchFileResult(Filename);
 						WriteObject(result);
 					}
@@ -273,15 +298,15 @@ namespace HL7Tools
 			// construct the strings if the elements exist in the message
 			if (!((msgID == null) || (msgID.Length == 0)))
 			{
-				msgDetailString += "_" + msgID[0];
+				msgDetailString += "_" + Common.SanitizeForFilename(msgID[0]);
 			}
 			if (!((msgType == null) || (msgType.Length == 0)))
 			{
-				msgDetailString += "_" + msgType[0];
+				msgDetailString += "_" + Common.SanitizeForFilename(msgType[0]);
 			}
 			if (!((msgTrigger == null) || (msgTrigger.Length == 0)))
 			{
-				msgDetailString += "_" + msgTrigger[0];
+				msgDetailString += "_" + Common.SanitizeForFilename(msgTrigger[0]);
 			}
 			return msgDetailString;
 		}

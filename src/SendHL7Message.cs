@@ -250,11 +250,10 @@ namespace HL7Tools
                     }
 
                     // get the contents of the file
-                    try 
+                    string fileContents;
+                    try
                     {
-                        string fileContents = File.ReadAllText(filePath);
-                        // Send the file
-                        SendMessageHelper(fileContents, filePath);
+                        fileContents = File.ReadAllText(filePath, System.Text.Encoding.GetEncoding(this.encoding));
                     }
                     catch (Exception ex)
                     {
@@ -265,6 +264,11 @@ namespace HL7Tools
                         return;
                     }
 
+                    // Send the file. Stop processing further files if the TLS handshake or data transfer fails.
+                    if (!SendMessageHelper(fileContents, filePath))
+                    {
+                        return;
+                    }
 
                     // delay between sending messages
                     if (this.delayBetweenMessages > 0)
@@ -278,7 +282,7 @@ namespace HL7Tools
     /// <summary>
     /// Prepare the HL7 Message for sending
     /// </summary>
-    private void SendMessageHelper(string MessageContent, string filePath = null) {
+    private bool SendMessageHelper(string MessageContent, string filePath = null) {
         // send the file to the endpoint using MLLP framing
         TcpClient tcpConnection = new TcpClient();
         tcpConnection.SendTimeout = 10000;
@@ -309,6 +313,7 @@ namespace HL7Tools
             SendHL7MessageResult result = new SendHL7MessageResult("Successful", ackLines, DateTime.Now, message.ToString().Split((char)0x0D), this.hostname, this.port, filePath, timer.Elapsed.TotalMilliseconds / 1000);
             WriteObject(result);
             WriteVerbose("Closing TCP session\n");
+            return true;
         }
         // if the file does not start with a MSH segment, the constructor will throw an exception. 
         catch (ArgumentException ae)
@@ -324,14 +329,28 @@ namespace HL7Tools
                 WriteError(fileNotFoundError);
             }
             WriteDebug($"Exception: {ae}");
-            return;
+            return true;
         }
         // catch failed TCP connections
         catch (SocketException se)
         {
             ErrorRecord SocketError = new ErrorRecord(se, "ConnectionError", ErrorCategory.ConnectionError, this.hostname + ":" + this.port);
             WriteError(SocketError);
-            return;
+            return true;
+        }
+        // the TLS handshake failed, e.g. the server certificate is not trusted
+        catch (AuthenticationException authException)
+        {
+            string detail = authException.InnerException == null ? "" : " " + authException.InnerException.Message;
+            AuthenticationException tlsException = new AuthenticationException("TLS authentication failed: " + authException.Message + detail, authException);
+            WriteError(new ErrorRecord(tlsException, "TlsAuthenticationFailed", ErrorCategory.SecurityError, this.hostname + ":" + this.port));
+            return false;
+        }
+        // the connection failed or timed out while sending the message or waiting for the ACK
+        catch (IOException ioException)
+        {
+            WriteError(new ErrorRecord(ioException, "ConnectionError", ErrorCategory.ConnectionError, this.hostname + ":" + this.port));
+            return false;
         }
         finally
         {

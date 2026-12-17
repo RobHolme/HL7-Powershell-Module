@@ -37,6 +37,8 @@ namespace HL7Tools
     /// </summary>
     public class SubComponent : HL7Item
     {
+        // every masked value has this length, so that the mask does not reveal the length of the original value
+        private const int MaskLength = 8;
         private string subComponentValue;
 
         /// <summary>
@@ -81,9 +83,9 @@ namespace HL7Tools
         /// <param name="maskCharacter">The character to use as the mask</param>
         public override void Mask(char maskCharacter = '*')
         {
-            // ignore null fields (""), nothing identifiable to mask.
-            if (this.subComponentValue != "\"\"") {
-                string maskString = new string(maskCharacter, this.subComponentValue.Length);
+            // ignore empty values and null fields (""), nothing identifiable to mask.
+            if (!string.IsNullOrEmpty(this.subComponentValue) && this.subComponentValue != "\"\"") {
+                string maskString = new string(maskCharacter, MaskLength);
                 this.subComponentValue = maskString;
             }
         }
@@ -518,8 +520,10 @@ namespace HL7Tools
         /// <param name="MaskCharacter">The character to use as the mask, defaults to '*'</param>
         public override void Mask(char MaskCharacter = '*')
         {
-            foreach (Field item in this.Fields) {
-                item.Mask(MaskCharacter);
+            // MSH-1 and MSH-2 define the delimiters, masking them would corrupt the message
+            int firstField = (this.segmentName == "MSH") ? 2 : 0;
+            for (int i = firstField; i < this.fields.Count; i++) {
+                this.fields[i].Mask(MaskCharacter);
             }
         }
     }
@@ -719,7 +723,7 @@ namespace HL7Tools
             {
 
                 // Obtain the segment repeat number if specified
-                Match checkRepeatingSegmentNumber = System.Text.RegularExpressions.Regex.Match(HL7LocationString, "^[A-Z]{2}([A-Z]|[0-9])[[][1-9]{1,3}[]]", RegexOptions.IgnoreCase);
+                Match checkRepeatingSegmentNumber = System.Text.RegularExpressions.Regex.Match(HL7LocationString, "^[A-Z]{2}([A-Z]|[0-9])[[][1-9][0-9]?[]]", RegexOptions.IgnoreCase);
                 if (checkRepeatingSegmentNumber.Success == true) {
                     string tmpStr = checkRepeatingSegmentNumber.Value.Split('[')[1];
                     SegmentRepeatNumber = Int32.Parse(tmpStr.Split(']')[0]);

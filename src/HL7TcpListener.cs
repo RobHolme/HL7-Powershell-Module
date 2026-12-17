@@ -7,6 +7,7 @@ namespace HL7Tools
     using System.Net.Sockets;
     using System.Threading;
     using System.Collections.Concurrent;
+    using System.Collections.Generic;
 
     class HL7TCPListener
     {
@@ -20,7 +21,8 @@ namespace HL7Tools
         private int passthruPort;
 		private string encoding;
         private ConcurrentQueue<string> messageQueue = new ConcurrentQueue<string>();
-        private bool runThread = true;
+        private volatile bool runThread = true;
+        private readonly List<TcpClient> activeClients = new List<TcpClient>(); // open connections, also used as the lock for shutdown
         private ConcurrentQueue<ReceivedMessageResult> objectQueue;
         private ConcurrentQueue<string> warningQueue;
         private ConcurrentQueue<string> debugQueue;
@@ -56,9 +58,15 @@ namespace HL7Tools
         /// </summary>
         public void RequestStop()
         {
-            this.runThread = false;
-			this.tcpListener.Stop();
-			
+            lock (this.activeClients) {
+                this.runThread = false;
+                // close open connections so blocked reads return immediately
+                foreach (TcpClient client in this.activeClients) {
+                    client.Close();
+                }
+                this.activeClients.Clear();
+                this.tcpListener?.Stop();
+            }
         }
 
         /// <summary>
@@ -67,11 +75,25 @@ namespace HL7Tools
         private void StartListener()
         {
             try {
-                this.tcpListener.Start();
+                // checked under the lock so that the port cannot be opened after a stop has been requested
+                lock (this.activeClients) {
+                    if (!this.runThread) {
+                        return;
+                    }
+                    this.tcpListener.Start();
+                }
                 // run the thread unless a request to stop is received
                 while (this.runThread) {
                     // waits for a client connection to the listener
                     TcpClient client = this.tcpListener.AcceptTcpClient();
+                    lock (this.activeClients) {
+                        // a stop may have been requested while the connection was being accepted
+                        if (!this.runThread) {
+                            client.Close();
+                            break;
+                        }
+                        this.activeClients.Add(client);
+                    }
                     this.LogDebug("New client connection accepted from " + client.Client.RemoteEndPoint);
                     // create a new thread. This will handle communication with a client once connected
                     Thread clientThread = new Thread(new ParameterizedThreadStart(ReceiveData));
@@ -82,6 +104,10 @@ namespace HL7Tools
                 LogWarning("An error occurred while attempting to start the listener on port " + this.listenerPort);
                 LogWarning(e.Message);
                 LogWarning("HL7Listener exiting.");
+            }
+            finally {
+                // release the port if the accept loop ends because of an error
+                this.tcpListener.Stop();
             }
         }
 
@@ -96,9 +122,20 @@ namespace HL7Tools
             int filenameSequenceStart = random.Next(0, 1000000);
 
             TcpClient tcpClient = (TcpClient)client;
-            NetworkStream clientStream = tcpClient.GetStream();
-            clientStream.ReadTimeout = TCP_TIMEOUT;
-            clientStream.WriteTimeout = TCP_TIMEOUT;
+            NetworkStream clientStream;
+            string remoteEndPoint; // saved now, as it cannot be read once the connection has been closed
+            try {
+                remoteEndPoint = tcpClient.Client.RemoteEndPoint.ToString();
+                clientStream = tcpClient.GetStream();
+                clientStream.ReadTimeout = TCP_TIMEOUT;
+                clientStream.WriteTimeout = TCP_TIMEOUT;
+            }
+            catch (Exception e) {
+                // the connection was closed before it could be used
+                LogDebug(e.Message);
+                CloseClient(tcpClient);
+                return;
+            }
 
             byte[] messageBuffer = new byte[4096];
             int bytesRead;
@@ -116,12 +153,12 @@ namespace HL7Tools
                 }
                 catch (Exception) {
                     // A network error has occurred
-                    LogDebug("Connection from " + tcpClient.Client.RemoteEndPoint + " has ended");
+                    LogDebug("Connection from " + remoteEndPoint + " has ended");
                     break;
                 }
                 if (bytesRead == 0) {
                     // The client has disconnected
-                    LogDebug("The client " + tcpClient.Client.RemoteEndPoint + " has disconnected");
+                    LogDebug("The client " + remoteEndPoint + " has disconnected");
                     break;
                 }
                 // Message buffer received successfully
@@ -145,10 +182,10 @@ namespace HL7Tools
                             string messageControlID = message.GetHL7ItemValue("MSH-10")[0];
                             //string acceptAckType = message.GetHL7Item("MSH-15")[0];
                             string dateStamp = DateTime.Now.Year.ToString() + DateTime.Now.Month.ToString().PadLeft(2,'0') + DateTime.Now.Day.ToString().PadLeft(2, '0') + DateTime.Now.Hour.ToString().PadLeft(2, '0') + DateTime.Now.Minute.ToString().PadLeft(2, '0');
-                            string filename = dateStamp + "_" + (filenameSequenceStart + messageCount).ToString("D6") + "_" + messageTrigger + ".hl7"; //  increment sequence number for each filename
+                            string filename = dateStamp + "_" + (filenameSequenceStart + messageCount).ToString("D6") + "_" + Common.SanitizeForFilename(messageTrigger) + ".hl7"; //  increment sequence number for each filename
                             // Write the HL7 message to file.
                             WriteMessagetoFile(message.ToString(), System.IO.Path.Combine(this.archivePath,filename));
-                            ReceivedMessageResult resultObject = new ReceivedMessageResult(messageTrigger, System.IO.Path.Combine(this.archivePath, filename), tcpClient.Client.RemoteEndPoint.ToString());
+                            ReceivedMessageResult resultObject = new ReceivedMessageResult(messageTrigger, System.IO.Path.Combine(this.archivePath, filename), remoteEndPoint);
                             objectQueue.Enqueue(resultObject);
                             // send ACK message is MSH-15 is set to AL and ACKs not disbaled by -NOACK command line switch
                             //if ((this.sendACK) && (acceptAckType.ToUpper() == "AL"))
@@ -164,7 +201,7 @@ namespace HL7Tools
                                 }
                                 catch (Exception e) {
                                     // A network error has occurred
-                                    LogDebug("An error has occurred while sending an ACK to the client " + tcpClient.Client.RemoteEndPoint);
+                                    LogDebug("An error has occurred while sending an ACK to the client " + remoteEndPoint);
                                     LogDebug(e.Message);
                                     break;
                                 }
@@ -182,7 +219,18 @@ namespace HL7Tools
             LogDebug("Total messages received:" + messageCount);
             clientStream.Close();
             clientStream.Dispose();
-            tcpClient.Close();
+            CloseClient(tcpClient);
+        }
+
+        /// <summary>
+        /// Close a client connection and stop tracking it
+        /// </summary>
+        private void CloseClient(TcpClient client)
+        {
+            lock (this.activeClients) {
+                this.activeClients.Remove(client);
+            }
+            client.Close();
         }
 
         /// <summary>

@@ -158,7 +158,7 @@ namespace HL7Tools
                         //  items were returned
                         else {
                             string timePattern = "[0-9]{12}([0-9]{2})?";
-                            string timezonePattern = "(?<=(/+|-))[0-9]{4}";
+                            string timezonePattern = @"(?<=(\+|-))[0-9]{4}";
 
                             Match timeMatch = Regex.Match(messageDateTime[0], timePattern);
                             Match timezoneMatch = Regex.Match(messageDateTime[0], timezonePattern);
@@ -200,6 +200,10 @@ namespace HL7Tools
 
                         }
 
+                    }
+                    // the date, time or time zone offset is out of range
+                    catch (System.FormatException) {
+                        WriteWarning("Invalid timestamp in " + filePath);
                     }
                     // if the file does not start with a MSH segment, the constructor will throw an exception. 
                     catch (System.ArgumentException) {

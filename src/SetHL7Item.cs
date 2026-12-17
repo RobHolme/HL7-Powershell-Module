@@ -155,6 +155,14 @@ namespace HL7Tools
                 return;
             }
 
+            // reject characters that would add new segments, or break the MLLP framing when the message is sent
+            if (this.newValue.IndexOfAny(new char[] { '\r', '\n', (char)0x0B, (char)0x1C }) >= 0) {
+                ArgumentException ex = new ArgumentException("-Value must not contain line breaks or MLLP framing characters");
+                ErrorRecord error = new ErrorRecord(ex, "InvalidValue", ErrorCategory.InvalidArgument, this.newValue);
+                this.WriteError(error);
+                return;
+            }
+
             // confirm the filter parameter is valid before processing any files
             foreach (string currentFilter in this.filter) {
                 // confirm each filter is formatted correctly
@@ -234,6 +242,13 @@ namespace HL7Tools
                         // load the file into a HL7Message object for processing
                         string fileContents = File.ReadAllText(filePath, encoder);
                         HL7Message message = new HL7Message(fileContents);
+                        // the field delimiter would add new fields. It is only allowed when replacing a whole segment.
+                        if (this.itemPosition.Contains("-") && this.newValue.IndexOf(message.FieldDelimeter) >= 0) {
+                            ArgumentException ex = new ArgumentException("-Value must not contain the field delimiter '" + message.FieldDelimeter + "'. File not changed: " + filePath);
+                            ErrorRecord error = new ErrorRecord(ex, "InvalidValue", ErrorCategory.InvalidArgument, this.newValue);
+                            WriteError(error);
+                            continue;
+                        }
                         // if a filter was supplied, evaluate if the file matches the filter condition
                         if (this.filter != null) {
                             // check to see is all of the filter conditions are met (ie AND all filters supplied). 

@@ -154,17 +154,23 @@ namespace HL7Tools
 
                 // not a directory, could be a wild-card or literal filepath 
                 else {
-                    if (expandWildcards) {
-                        // Turn *.txt into foo.txt,foo2.txt etc. If path is just "foo.txt," it will return unchanged. If the filepath expands into a directory ignore it.
-                        foreach (string expandedFilePath in this.GetResolvedProviderPathFromPSPath(path, out provider)) {
-                            if (!Directory.Exists(expandedFilePath)) {
-                                filePaths.Add(expandedFilePath);
+                    try {
+                        if (expandWildcards) {
+                            // Turn *.txt into foo.txt,foo2.txt etc. If path is just "foo.txt," it will return unchanged. If the filepath expands into a directory ignore it.
+                            foreach (string expandedFilePath in this.GetResolvedProviderPathFromPSPath(path, out provider)) {
+                                if (!Directory.Exists(expandedFilePath)) {
+                                    filePaths.Add(expandedFilePath);
+                                }
                             }
                         }
+                        else {
+                            // no wildcards, so don't try to expand any * or ? symbols.                    
+                            filePaths.Add(this.SessionState.Path.GetUnresolvedProviderPathFromPSPath(path, out provider, out drive));
+                        }
                     }
-                    else {
-                        // no wildcards, so don't try to expand any * or ? symbols.                    
-                        filePaths.Add(this.SessionState.Path.GetUnresolvedProviderPathFromPSPath(path, out provider, out drive));
+                    catch (ItemNotFoundException notFound) {
+                        WriteError(new ErrorRecord(notFound, "FileNotFound", ErrorCategory.ObjectNotFound, path));
+                        continue;
                     }
                     // ensure that this path (or set of paths after wildcard expansion)
                     // is on the filesystem. A wildcard can never expand to span multiple providers.
@@ -181,7 +187,7 @@ namespace HL7Tools
                         FileNotFoundException fileException = new FileNotFoundException("File not found", filePath);
                         ErrorRecord fileNotFoundError = new ErrorRecord(fileException, "FileNotFound", ErrorCategory.ObjectNotFound, filePath);
                         WriteError(fileNotFoundError);
-                        return;
+                        continue;
                     }
                     try {
                         string fileContents = File.ReadAllText(filePath, encoder);
@@ -219,7 +225,12 @@ namespace HL7Tools
                         ArgumentException argException = new ArgumentException("The file does not appear to be a valid HL7 v2 message", filePath);
                         ErrorRecord fileNotFoundError = new ErrorRecord(argException, "FileNotValid", ErrorCategory.InvalidData, filePath);
                         WriteError(fileNotFoundError);
-                        return;
+                        continue;
+                    }
+                    // other problems with this file, e.g. a truncated MSH segment, or a file that is locked or read only
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is IndexOutOfRangeException) {
+                        WriteError(new ErrorRecord(ex, "FileNotProcessed", ErrorCategory.NotSpecified, filePath));
+                        continue;
                     }
                 }
             }

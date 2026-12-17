@@ -10,7 +10,7 @@
 
 namespace HL7Tools
 {
-	using System;
+    using System;
     using System.IO;
     using System.Management.Automation;
     using System.Threading;
@@ -24,10 +24,11 @@ namespace HL7Tools
         private string path;
         private bool abortProcessing = false;
         private int timeout = 60000;  // default to  1 minute
-		private string encoding = "UTF-8";
+        private string encoding = "UTF-8";
         private ConcurrentQueue<ReceivedMessageResult> objectQueue = new ConcurrentQueue<ReceivedMessageResult>();
         private ConcurrentQueue<string> warningQueue = new ConcurrentQueue<string>();
         private ConcurrentQueue<string> verboseQueue = new ConcurrentQueue<string>();
+        private HL7TCPListener listener;
 
         [Parameter(
             Position = 0,
@@ -68,7 +69,7 @@ namespace HL7Tools
         public int Timeout
         {
             get { return (this.timeout / 1000); }
-            set { this.timeout = (value*1000); }
+            set { this.timeout = (value * 1000); }
         }
 
         // The encoding used when receiving the message
@@ -100,15 +101,17 @@ namespace HL7Tools
         /// </summary>
         protected override void BeginProcessing()
         {
-            if (!Directory.Exists(this.path)) {
+            if (!Directory.Exists(this.path))
+            {
                 WriteWarning("The path " + this.path + " does not exist, or could not be accessed.");
                 this.abortProcessing = true;
             }
-			else {
-				// expand the path
-				this.path = System.IO.Path.GetFullPath(this.path);
+            else
+            {
+                // expand the path
+                this.path = System.IO.Path.GetFullPath(this.path);
 
-			}
+            }
         }
 
         /// <summary>
@@ -117,57 +120,84 @@ namespace HL7Tools
         protected override void ProcessRecord()
         {
             // if any of the validation checks in BeginProcessing() has failed, return without processing.
-            if (abortProcessing) {
+            if (abortProcessing)
+            {
                 return;
             }
             WriteWarning("Listening for MLLP framed messages on port " + this.port + ". Press 'ESC' key to exit.");
-            
+
             // create a new instance of HL7TCPListener. Set optional properties to return ACKs, passthru messages, archive location. Start the listener.
-            HL7TCPListener listener = new HL7TCPListener(port, ref objectQueue, ref warningQueue, ref verboseQueue, this.timeout, this.encoding);
-            if (noACK) {
+            this.listener = new HL7TCPListener(port, ref objectQueue, ref warningQueue, ref verboseQueue, this.timeout, this.encoding);
+            if (noACK)
+            {
                 listener.SendACK = false;
             }
-            else {
+            else
+            {
                 listener.SendACK = true;
             }
-            if (path != null) {
+            if (path != null)
+            {
                 listener.FilePath = path;
-				WriteVerbose("Saving received files to " + listener.FilePath);
+                WriteVerbose("Saving received files to " + listener.FilePath);
             }
-            if (!listener.Start()) {
-                WriteWarning("Failed to start TCP Listener");
-            }
-            else {
-                while (listener.IsRunning()) {
-                    // dequeue and write any warning messages received from TCPHL7Listener
-                    string tempMessage;
-                    while (warningQueue.TryDequeue(out tempMessage)) {
-                        WriteWarning(tempMessage);                    
+            try
+            {
+                if (!listener.Start())
+                {
+                    WriteWarning("Failed to start TCP Listener");
+                }
+                else
+                {
+                    while (!Stopping && listener.IsRunning())
+                    {
+                        // dequeue and write any warning messages received from TCPHL7Listener
+                        string tempMessage;
+                        while (warningQueue.TryDequeue(out tempMessage))
+                        {
+                            WriteWarning(tempMessage);
+                        }
+                        // dequeue and write any result objects
+                        ReceivedMessageResult tempResult;
+                        while (objectQueue.TryDequeue(out tempResult))
+                        {
+                            WriteObject(tempResult);
+                        }
+                        // dequeue and write and verbose logging to the console
+                        string tempVerbose;
+                        while (verboseQueue.TryDequeue(out tempVerbose))
+                        {
+                            WriteVerbose(tempVerbose);
+                        }
+
+                        // check to see if the user has exited
+                        if (Console.KeyAvailable)
+                        {
+                            ConsoleKeyInfo keyInfo = Console.ReadKey(true);
+                            if (keyInfo.Key == ConsoleKey.Escape)
+                            {
+                                WriteWarning("Exiting.");
+                                return;
+                            }
+                        }
+                        // sleep before checking the queues again
+                        Thread.Sleep(1000);
                     }
-                    // dequeue and write any result objects
-                    ReceivedMessageResult tempResult;
-                    while (objectQueue.TryDequeue(out tempResult)) {
-                        WriteObject(tempResult);
-                    }
-                    // dequeue and write and verbose logging to the console
-                    string tempVerbose;
-                    while (verboseQueue.TryDequeue(out tempVerbose)) {
-                        WriteVerbose(tempVerbose);
-                    }
-					
-					// check to see if the user has exited
-					if (Console.KeyAvailable) {
-						ConsoleKeyInfo keyInfo = Console.ReadKey(true);
-						if (keyInfo.Key == ConsoleKey.Escape) {
-							WriteWarning("Exiting.");
-							listener.RequestStop();
-							return;
-						}
-					}
-                    // sleep before checking the queues again
-                    Thread.Sleep(1000);
                 }
             }
+            finally
+            {
+                // release the port however the loop ends (ESC, an error, or a stopped pipeline)
+                listener.RequestStop();
+            }
+        }
+
+        /// <summary>
+        /// Called by PowerShell, on a separate thread, when the pipeline is stopped (e.g. Ctrl+C)
+        /// </summary>
+        protected override void StopProcessing()
+        {
+            this.listener?.RequestStop();
         }
 
     }

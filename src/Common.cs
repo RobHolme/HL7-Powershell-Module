@@ -63,6 +63,18 @@ namespace HL7Tools
         }
 
         /// <summary>
+        /// Make a value taken from a HL7 message safe to use as part of a file name. Path separators, dots and
+        /// other unexpected characters are replaced, and the length is limited.
+        /// </summary>
+        /// <param name="value">The untrusted value</param>
+        /// <returns></returns>
+        public static string SanitizeForFilename(string value)
+        {
+            string clean = Regex.Replace(value ?? string.Empty, "[^A-Za-z0-9^_-]", "_");
+            return clean.Length > 50 ? clean.Substring(0, 50) : clean;
+        }
+
+        /// <summary>
         /// Check that this provider is the filesystem
         /// </summary>
         /// <param name="provider"></param>
